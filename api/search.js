@@ -30,8 +30,10 @@ module.exports = async function handler(req, res) {
   };
 
   try {
+    // MAX_CHECKS caps how many cells one search may cover, which protects a paid quota.
+    const maxCalls = Number(process.env.MAX_CHECKS) || undefined;
     const outcome = await runSearch(
-      { provider, cache, ...parsed.value },
+      { provider, cache, maxCalls, ...parsed.value },
       {
         onMeta: (meta) => send({ type: 'meta', ...meta }),
         onResult: (r) => send({ type: 'result', ...r }),

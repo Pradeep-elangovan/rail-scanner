@@ -37,6 +37,13 @@ const rupees = (n) => (n ? '₹' + Number(n).toLocaleString('en-IN') : '');
 
 // ---- form ---------------------------------------------------------------
 
+// Only show the "demo data" warning when the mock provider is active.
+$('#demo-note').hidden = true;
+fetch('/api/info')
+  .then((r) => r.json())
+  .then((info) => { $('#demo-note').hidden = info.provider !== 'mock'; })
+  .catch(() => { $('#demo-note').hidden = false; });
+
 $('#start').value = localISO(1);
 $('#end').value = localISO(7);
 
@@ -148,9 +155,11 @@ function cellHTML(t, dest, date) {
   if (!r) return `<button class="c pending" disabled aria-label="Checking">·</button>`;
   let kind = 'off';
   let label = 'Regret';
-  if (r.status === 'AVL') { kind = 'avl'; label = `AVL ${r.count}`; }
-  else if (r.status === 'RAC') { kind = 'rac'; label = `RAC ${r.count}`; }
-  else if (r.status === 'WL') { kind = 'wl'; label = `WL ${r.count}`; }
+  const withCount = (name) => (r.count == null ? name : `${name} ${r.count}`);
+  if (r.status === 'AVL') { kind = 'avl'; label = withCount('AVL'); }
+  else if (r.status === 'RAC') { kind = 'rac'; label = withCount('RAC'); }
+  else if (r.status === 'WL') { kind = 'wl'; label = withCount('WL'); }
+  else if (r.status === 'NA') { kind = 'off'; label = 'N/A'; }
   else if (r.status === 'ERROR') { kind = 'err'; label = 'Error'; }
   const fare = r.status === 'ERROR' ? '' : `<small>${rupees(r.fare)}</small>`;
   return `<button class="c ${kind}" ${base}>${esc(label)}${fare}</button>`;
@@ -238,9 +247,12 @@ function openDetail(trainNo, to, date) {
 
   const statusText = r.status === 'ERROR' ? 'Could not check this one'
     : r.status === 'REGRET' ? 'Regret (no booking possible)'
-    : `${r.status} ${r.count}`;
+    : r.status === 'NA' ? 'No availability information for this date'
+    : r.count == null ? r.status : `${r.status} ${r.count}`;
   $('#d-title').textContent = `${t.number} ${t.name}`;
-  $('#d-status').textContent = statusText + (r.fare ? ` · about ${rupees(r.fare)}` : '');
+  $('#d-status').textContent = statusText
+    + (r.fare ? ` · about ${rupees(r.fare)}` : '')
+    + (r.status === 'WL' && r.chance != null ? ` · ~${Math.round(r.chance)}% chance of confirming` : '');
 
   const lines = [
     `Train: ${t.number} ${t.name}`,
