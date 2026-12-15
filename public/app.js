@@ -38,10 +38,21 @@ const rupees = (n) => (n ? '₹' + Number(n).toLocaleString('en-IN') : '');
 // ---- form ---------------------------------------------------------------
 
 // Only show the "demo data" warning when the mock provider is active.
+let live = false;
 $('#demo-note').hidden = true;
+$('#live-note').hidden = true;
 fetch('/api/info')
   .then((r) => r.json())
-  .then((info) => { $('#demo-note').hidden = info.provider !== 'mock'; })
+  .then((info) => {
+    live = !!info.live;
+    $('#demo-note').hidden = live;
+    $('#live-note').hidden = !live;
+    if (live && info.maxRequests) {
+      $('#live-note').textContent =
+        `Live data. Each destination and class uses about one request from your data plan, and one search is capped at ${info.maxRequests}. ` +
+        'To save requests, use a 5-digit train number, pick one class, and set a From station.';
+    }
+  })
   .catch(() => { $('#demo-note').hidden = false; });
 
 $('#start').value = localISO(1);
@@ -122,7 +133,8 @@ function handle(msg) {
   if (msg.type === 'meta') {
     meta = msg;
     for (const t of meta.trains) selected[t.number] = t.classes[0];
-    showStatus(`Checking ${meta.totalJobs} options…`, false, 0);
+    const reqs = live && meta.estimatedRequests ? ` (up to ${meta.estimatedRequests} requests)` : '';
+    showStatus(`Checking ${meta.totalJobs} options${reqs}…`, false, 0);
     queueRender();
   } else if (msg.type === 'result') {
     results.set([msg.train, msg.cls, msg.to, msg.date].join('|'), msg);
