@@ -91,6 +91,8 @@ input:disabled { color: var(--muted); }
 .classes span { display: block; padding: 8px 14px; min-height: 40px; border: 1px solid var(--line); border-radius: 999px; }
 .classes input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .classes input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.classes input:disabled + span { opacity: 0.35; text-decoration: line-through; cursor: not-allowed; }
+.train-note { margin: -6px 0 14px; color: var(--text); }
 
 #go {
   width: 100%;

@@ -25,25 +25,21 @@
         <span id="q-label">Train number or name</span>
         <input id="q" name="q" required maxlength="40" placeholder="12301 or Rajdhani" inputmode="text">
       </label>
+      <p class="hint train-note" id="train-note" role="status" hidden></p>
 
       <div id="from-field">
-        <button type="button" id="load-stops" class="btn small">Load stops</button>
-        <p class="hint" id="stops-note">Lists the train's stops so you can pick a shorter stretch to check. Uses at most one data request.</p>
         <label class="field">
           <span>From station <small>(optional, defaults to the first stop)</small></span>
           <input id="from" name="from" list="stops" maxlength="5" placeholder="e.g. DHN" style="text-transform:uppercase">
         </label>
-        <label class="field">
-          <span>Up to station <small>(optional, defaults to the last stop)</small></span>
-          <input id="upto" name="upto" list="stops" maxlength="5" placeholder="e.g. GAYA" style="text-transform:uppercase">
-        </label>
-        <datalist id="stops"></datalist>
       </div>
 
       <label class="field">
-        <span>Destination</span>
-        <input value="Everywhere" disabled>
+        <span>Destination <small>(station code or name, or leave empty for everywhere)</small></span>
+        <input id="to" name="to" list="stops" maxlength="40" placeholder="Everywhere">
       </label>
+      <datalist id="stops"></datalist>
+      <p class="hint" id="cost-note" hidden></p>
 
       <div class="row">
         <label class="field">

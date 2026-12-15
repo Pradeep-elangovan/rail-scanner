@@ -60,10 +60,16 @@ uses every date an availability response contains; RailKit's docs do not say how
 many dates one request returns, so check this with a real key. To save requests:
 
 - Search by 5-digit train number (a name costs an extra lookup).
-- Pick one class.
-- Tap "Load stops", then set a From station and an Up to station, so only that
-  stretch of the route is checked. A long route can have 20 or more stops.
+- Enter a Destination (a station code or name; leave it empty for everywhere). One
+  destination costs one request per class instead of one per stop, and a long route
+  can have 20 or more stops.
+- Set a From station, or pick fewer classes. The page shows "Checking N stops x M
+  classes, about X data requests" before you search.
 - Station searches look up several trains and use the most requests.
+
+The train is identified as soon as you enter a 5-digit number (or leave the name
+field), which costs one request and is then saved for a day. The class options
+update to the classes that train actually has.
 
 Results are cached for 10 minutes. `MAX_REQUESTS` refuses a search that would use
 more requests than you allow, before spending them. When RailKit refuses a request
@@ -81,7 +87,8 @@ HTTP status and RailKit's own message.
 
 ```
 public/        static frontend (form, results grid, detail sheet)
-api/search.js  streams newline-delimited JSON: meta, then results, then done
+api/search.js  streams newline-delimited JSON: meta, then results, then done;
+               with ?route=1 it returns a train's stops and classes instead
 api/info.js    tells the frontend which provider is active
 lib/search.js  expands train x stops x classes x dates, runs checks with limited
                concurrency, batches by date when the provider allows, caches

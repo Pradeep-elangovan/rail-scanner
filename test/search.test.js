@@ -6,7 +6,7 @@ const http = require('node:http');
 
 const mock = require('../lib/providers/mock');
 const { memoryCache } = require('../lib/cache');
-const { runSearch } = require('../lib/search');
+const { runSearch, matchDestinations } = require('../lib/search');
 const { parseSearch, dateRange } = require('../lib/validate');
 
 const baseOpts = () => ({
@@ -134,29 +134,55 @@ test('HTTP: /api/search streams meta, results and done; static files are served'
   }
 });
 
-test('"up to" limits the destinations to a stretch of the route', async () => {
+test('destination by station code checks only that stop', async () => {
   let meta;
-  await runSearch({ ...baseOpts(), from: 'DHN', upto: 'DDU' }, { onMeta: (m) => (meta = m) });
-  assert.deepEqual(meta.trains[0].destinations.map((d) => d.code), ['GAYA', 'DDU']);
-  assert.equal(meta.totalJobs, 2 * 2 * 2); // 2 stops x 2 classes x 2 dates
-  assert.equal(meta.estimatedRequests, 2 * 2 * 2); // mock is not date-batched: one request per stop x class x date
+  await runSearch({ ...baseOpts(), to: 'gaya' }, { onMeta: (m) => (meta = m) });
+  assert.deepEqual(meta.trains[0].destinations.map((d) => d.code), ['GAYA']);
+  assert.equal(meta.totalJobs, 1 * 2 * 2); // 1 stop x 2 classes x 2 dates
 });
 
-test('"up to" before the origin, or off the route, gives a clear message', async () => {
-  const before = await runSearch({ ...baseOpts(), from: 'GAYA', upto: 'DHN' });
-  assert.match(before.error, /comes before GAYA/);
-  const off = await runSearch({ ...baseOpts(), upto: 'MMCT' });
-  assert.match(off.error, /does not stop at MMCT/);
+test('destination by station name matches part of the name, case-insensitively', async () => {
+  let meta;
+  await runSearch({ ...baseOpts(), to: 'prayag' }, { onMeta: (m) => (meta = m) });
+  assert.deepEqual(meta.trains[0].destinations.map((d) => d.code), ['PRYJ']);
+  await runSearch({ ...baseOpts(), to: 'jn' }, { onMeta: (m) => (meta = m) }); // several names contain "Jn"
+  assert.ok(meta.trains[0].destinations.length > 1);
 });
 
-test('validation: upto must be a station code, and is ignored in station mode', () => {
-  const base = 'classes=3A&start=2026-12-20&end=2026-12-21';
-  assert.equal(parseSearch(new URLSearchParams(`q=12301&upto=gaya&${base}`)).value.upto, 'GAYA');
-  assert.ok(parseSearch(new URLSearchParams(`q=12301&upto=GA%20YA&${base}`)).error);
-  assert.equal(parseSearch(new URLSearchParams(`mode=station&q=GAYA&upto=NDLS&${base}`)).value.upto, '');
+test('empty destination means everywhere, and a code beats a name match', async () => {
+  let meta;
+  await runSearch({ ...baseOpts(), to: '' }, { onMeta: (m) => (meta = m) });
+  assert.equal(meta.trains[0].destinations.length, 6);
+  const stops = [{ code: 'NZM', name: 'Hazrat Nizamuddin' }, { code: 'NDLS', name: 'New Delhi' }, { code: 'DLI', name: 'Old Delhi' }];
+  assert.deepEqual(matchDestinations(stops, 'ndls').map((s) => s.code), ['NDLS']);
+  assert.deepEqual(matchDestinations(stops, 'delhi').map((s) => s.code), ['NDLS', 'DLI']);
 });
 
-test('HTTP: /api/route lists a train\'s stops and rejects bad input', async () => {
+test('a destination the train does not reach (or has already passed) gives a clear message', async () => {
+  const off = await runSearch({ ...baseOpts(), to: 'Mumbai' });
+  assert.match(off.error, /no stop matching "Mumbai" after HWH/);
+  const passed = await runSearch({ ...baseOpts(), from: 'GAYA', to: 'dhanbad' }); // Dhanbad is before Gaya
+  assert.match(passed.error, /no stop matching "dhanbad" after GAYA/);
+});
+
+test('destination works together with a From station', async () => {
+  let meta;
+  await runSearch({ ...baseOpts(), from: 'DHN', to: 'NDLS' }, { onMeta: (m) => (meta = m) });
+  assert.deepEqual(meta.trains[0].destinations.map((d) => d.code), ['NDLS']);
+  assert.equal(meta.trains[0].destinations[0].km, 1451 - 259);
+});
+
+test('validation: destination accepts a code, a name, or "everywhere"', () => {
+  const base = 'q=12301&classes=3A&start=2026-12-20&end=2026-12-21';
+  assert.equal(parseSearch(new URLSearchParams(`${base}&to=Gaya%20Jn`)).value.to, 'Gaya Jn');
+  assert.equal(parseSearch(new URLSearchParams(`${base}&to=Everywhere`)).value.to, '');
+  assert.equal(parseSearch(new URLSearchParams(`${base}&to=anywhere`)).value.to, '');
+  assert.equal(parseSearch(new URLSearchParams(base)).value.to, '');
+  assert.ok(parseSearch(new URLSearchParams(`${base}&to=%3Cscript%3E`)).error);
+  assert.ok(parseSearch(new URLSearchParams(`${base}&to=${'x'.repeat(41)}`)).error);
+});
+
+test('HTTP: /api/search?route=1 lists a train\'s stops and rejects bad input', async () => {
   const server = require('../server');
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
@@ -169,13 +195,13 @@ test('HTTP: /api/route lists a train\'s stops and rejects bad input', async () =
       }).on('error', reject);
     });
   try {
-    const ok = await get('/api/route?q=12301');
+    const ok = await get('/api/search?route=1&q=12301');
     assert.equal(ok.status, 200);
     assert.equal(ok.body.train.stations.length, 7);
     assert.equal(ok.body.train.stations[0].code, 'HWH');
-    assert.equal((await get('/api/route?q=99999')).status, 404);
-    assert.equal((await get('/api/route?q=%3Cscript%3E')).status, 400);
-    assert.equal((await get('/api/route')).status, 400);
+    assert.equal((await get('/api/search?route=1&q=99999')).status, 404);
+    assert.equal((await get('/api/search?route=1&q=%3Cscript%3E')).status, 400);
+    assert.equal((await get('/api/search?route=1&q=')).status, 400);
   } finally {
     await new Promise((r) => server.close(r));
   }

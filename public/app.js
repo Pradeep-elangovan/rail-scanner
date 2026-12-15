@@ -39,18 +39,21 @@ const rupees = (n) => (n ? '₹' + Number(n).toLocaleString('en-IN') : '');
 
 // Only show the "demo data" warning when the mock provider is active.
 let live = false;
+let maxRequests = null;
 $('#demo-note').hidden = true;
 $('#live-note').hidden = true;
 fetch('/api/info')
   .then((r) => r.json())
   .then((info) => {
     live = !!info.live;
+    maxRequests = info.maxRequests || null;
+    updateCost();
     $('#demo-note').hidden = live;
     $('#live-note').hidden = !live;
     if (live && info.maxRequests) {
       $('#live-note').textContent =
         `Live data. Each destination and class uses about one request from your data plan, and one search is capped at ${info.maxRequests}. ` +
-        'To save requests, use a 5-digit train number, pick one class, and set a From station.';
+        'To save requests, use a 5-digit train number, enter a Destination, or pick fewer classes.';
     }
   })
   .catch(() => { $('#demo-note').hidden = false; });
@@ -58,57 +61,167 @@ fetch('/api/info')
 $('#start').value = localISO(1);
 $('#end').value = localISO(7);
 
+// ---- identify the train as soon as it is entered ------------------------
+
+let loadedTrain = null;
+let identifyTimer = null;
+let identifySeq = 0;
+let identifying = null; // promise while a lookup is in flight
+
+const classBoxes = () => [...form.querySelectorAll('input[name="cls"]')];
+
+function trainNote(text) {
+  const n = $('#train-note');
+  n.textContent = text;
+  n.hidden = !text;
+}
+
+// Forget the identified train: all classes selectable again, no stop suggestions.
+function resetTrain() {
+  clearTimeout(identifyTimer);
+  identifySeq++; // ignore any lookup still in flight
+  loadedTrain = null;
+  classBoxes().forEach((c) => { c.disabled = false; });
+  $('#stops').innerHTML = '';
+  trainNote('');
+  updateCost();
+}
+
+function applyTrain(t) {
+  loadedTrain = t;
+  const boxes = classBoxes();
+  // Only the train's own classes stay selectable, and they start ticked.
+  const known = !!t.classes && boxes.some((c) => t.classes.includes(c.value));
+  if (known) {
+    boxes.forEach((c) => {
+      const has = t.classes.includes(c.value);
+      c.disabled = !has;
+      c.checked = has;
+    });
+  }
+  $('#stops').innerHTML = t.stations
+    .map((s) => `<option value="${esc(s.code)}" label="${esc(s.name)} · ${s.km} km"></option>`)
+    .join('');
+  const first = t.stations[0].code;
+  const last = t.stations[t.stations.length - 1].code;
+  trainNote(
+    `${t.number} ${t.name} · ${t.stations.length} stops, ${first} to ${last}` +
+      (t.classes ? ` · ${t.classes.join(', ')}` : '') +
+      (t.classes && !known ? ' (none of these classes can be searched yet)' : '')
+  );
+  updateCost();
+}
+
+function identify(q) {
+  const seq = ++identifySeq;
+  trainNote('Looking up the train…');
+  const mine = (async () => {
+    try {
+      const res = await fetch('/api/search?route=1&q=' + encodeURIComponent(q));
+      const body = await res.json();
+      if (seq !== identifySeq) return;
+      if (!res.ok) {
+        loadedTrain = null;
+        trainNote(body.error || 'Could not look up that train.');
+        return;
+      }
+      applyTrain(body.train);
+    } catch {
+      if (seq === identifySeq) trainNote('Could not look up that train. Please try again.');
+    } finally {
+      if (identifying === mine) identifying = null;
+    }
+  })();
+  identifying = mine;
+  return mine;
+}
+
+// A 5-digit number is looked up as you type; a name once you leave the field.
+$('#q').addEventListener('input', () => {
+  const q = $('#q').value.trim();
+  if (loadedTrain && (q === loadedTrain.number || q.toLowerCase() === loadedTrain.name.toLowerCase())) return;
+  resetTrain();
+  if (form.mode.value === 'train' && /^\d{5}$/.test(q)) {
+    identifyTimer = setTimeout(() => identify(q), 400);
+  }
+});
+$('#q').addEventListener('change', () => {
+  const q = $('#q').value.trim();
+  if (form.mode.value !== 'train' || loadedTrain || identifying || !q) return;
+  if (/^[A-Za-z][A-Za-z ]{2,}$/.test(q)) identify(q);
+});
+
+// Mirrors the server: empty means everywhere, otherwise a code or part of a name.
+function matchDest(stops, to) {
+  const text = String(to || '').trim();
+  if (!text || /^(everywhere|anywhere|all)$/i.test(text)) return stops;
+  const byCode = stops.filter((s) => s.code === text.toUpperCase());
+  if (byCode.length) return byCode;
+  const lower = text.toLowerCase();
+  return stops.filter((s) => s.name.toLowerCase().includes(lower));
+}
+
+function updateCost() {
+  const el = $('#cost-note');
+  if (!loadedTrain || form.mode.value !== 'train') { el.hidden = true; return; }
+  const st = loadedTrain.stations;
+  const from = $('#from').value.trim().toUpperCase();
+  const idx = from ? st.findIndex((s) => s.code === from) : 0;
+  let text;
+  if (idx < 0) {
+    text = `${from} is not a stop on this train.`;
+  } else {
+    const later = st.slice(idx + 1);
+    const dests = matchDest(later, $('#to').value);
+    const n = classBoxes().filter((c) => c.checked && !c.disabled).length;
+    if (!later.length) {
+      text = `${st[idx].code} is the last stop, so there is nowhere further to go.`;
+    } else if (!dests.length) {
+      text = `No stop matching "${$('#to').value.trim()}" after ${st[idx].code}.`;
+    } else {
+      const plural = (k, w, w2) => `${k} ${k === 1 ? w : w2}`;
+      text = `Checking ${plural(dests.length, 'stop', 'stops')} × ${plural(n, 'class', 'classes')}`;
+      if (live) {
+        const cost = dests.length * n;
+        text += `, about ${plural(cost, 'data request', 'data requests')}`;
+        if (maxRequests && cost > maxRequests) text += ` (over your limit of ${maxRequests} per search)`;
+      }
+      text += '.';
+    }
+  }
+  el.textContent = text;
+  el.hidden = false;
+}
+['#from', '#to'].forEach((s) => $(s).addEventListener('input', updateCost));
+form.querySelector('.classes').addEventListener('change', updateCost);
+
 function syncMode() {
   const station = form.mode.value === 'station';
   $('#q-label').textContent = station ? 'Station code' : 'Train number or name';
   $('#q').placeholder = station ? 'e.g. GAYA' : '12301 or Rajdhani';
   $('#from-field').hidden = station;
+  resetTrain();
 }
 form.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', syncMode));
 syncMode();
 
-form.addEventListener('submit', (e) => {
+form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const classes = [...form.querySelectorAll('input[name="cls"]:checked')].map((c) => c.value);
+  clearTimeout(identifyTimer);
+  if (identifying) await identifying; // reuse the lookup in flight instead of paying for a second one
+  const classes = [...form.querySelectorAll('input[name="cls"]:checked:not(:disabled)')].map((c) => c.value);
   if (!classes.length) return showStatus('Pick at least one class.', true);
   const params = new URLSearchParams({
     mode: form.mode.value,
     q: $('#q').value.trim(),
     from: $('#from').value.trim(),
-    upto: $('#upto').value.trim(),
+    to: $('#to').value.trim(),
     classes: classes.join(','),
     quota: $('#quota').value,
     start: $('#start').value,
     end: $('#end').value,
   });
   search(params);
-});
-
-// Loads the train's stops into the From / Up to suggestions.
-$('#load-stops').addEventListener('click', async () => {
-  const q = $('#q').value.trim();
-  const note = $('#stops-note');
-  if (!q) { note.textContent = 'Enter a train number first.'; return; }
-  const btn = $('#load-stops');
-  btn.disabled = true;
-  note.textContent = 'Loading stops…';
-  try {
-    const res = await fetch('/api/route?q=' + encodeURIComponent(q));
-    const body = await res.json();
-    if (!res.ok) { note.textContent = body.error || 'Could not load the stops.'; return; }
-    const t = body.train;
-    $('#stops').innerHTML = t.stations
-      .map((s) => `<option value="${esc(s.code)}" label="${esc(s.name)} · ${s.km} km"></option>`)
-      .join('');
-    const classes = t.classes ? ` Classes: ${t.classes.join(', ')}.` : '';
-    note.textContent =
-      `${t.number} ${t.name}: ${t.stations.length} stops, ${t.stations[0].code} to ${t.stations[t.stations.length - 1].code}.${classes} ` +
-      'Pick From and Up to; every stop in between costs about one request per class.';
-  } catch {
-    note.textContent = 'Could not load the stops. Please try again.';
-  } finally {
-    btn.disabled = false;
-  }
 });
 
 // ---- search -------------------------------------------------------------
