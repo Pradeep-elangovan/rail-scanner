@@ -110,6 +110,20 @@ test('429 and 403 are fatal so a search stops instead of burning quota', async (
   }
 });
 
+test('refusals show the HTTP status and RailKit\'s own message, never the key', async () => {
+  const { rk } = kit([['/api/v1/', { status: 403, body: { success: false, message: 'Plan does not include API access' } }]]);
+  await assert.rejects(
+    () => rk.getTrain('12301'),
+    (e) => e.fatal && /HTTP 403/.test(e.message) && /Plan does not include API access/.test(e.message) && !/test-key/.test(e.message)
+  );
+});
+
+test('a key pasted with spaces, newlines or quotes is cleaned before use', async () => {
+  const { rk, calls } = kit([['/api/v1/trains/12301/info', { body: INFO }]], { apiKey: '  "abc123"\n' });
+  await rk.getTrain('12301');
+  assert.equal(calls[0].headers['x-api-key'], 'abc123');
+});
+
 test('missing API key is a fatal, clear error', async () => {
   const rk = createRailkit({ fetch: async () => { throw new Error('should not be called'); }, apiKey: '' });
   const saved = process.env.RAILKIT_API_KEY;
