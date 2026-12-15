@@ -61,7 +61,8 @@ many dates one request returns, so check this with a real key. To save requests:
 
 - Search by 5-digit train number (a name costs an extra lookup).
 - Pick one class.
-- Set a From station, so fewer destinations are checked.
+- Tap "Load stops", then set a From station and an Up to station, so only that
+  stretch of the route is checked. A long route can have 20 or more stops.
 - Station searches look up several trains and use the most requests.
 
 Results are cached for 10 minutes. `MAX_REQUESTS` refuses a search that would use

@@ -75,12 +75,40 @@ form.addEventListener('submit', (e) => {
     mode: form.mode.value,
     q: $('#q').value.trim(),
     from: $('#from').value.trim(),
+    upto: $('#upto').value.trim(),
     classes: classes.join(','),
     quota: $('#quota').value,
     start: $('#start').value,
     end: $('#end').value,
   });
   search(params);
+});
+
+// Loads the train's stops into the From / Up to suggestions.
+$('#load-stops').addEventListener('click', async () => {
+  const q = $('#q').value.trim();
+  const note = $('#stops-note');
+  if (!q) { note.textContent = 'Enter a train number first.'; return; }
+  const btn = $('#load-stops');
+  btn.disabled = true;
+  note.textContent = 'Loading stops…';
+  try {
+    const res = await fetch('/api/route?q=' + encodeURIComponent(q));
+    const body = await res.json();
+    if (!res.ok) { note.textContent = body.error || 'Could not load the stops.'; return; }
+    const t = body.train;
+    $('#stops').innerHTML = t.stations
+      .map((s) => `<option value="${esc(s.code)}" label="${esc(s.name)} · ${s.km} km"></option>`)
+      .join('');
+    const classes = t.classes ? ` Classes: ${t.classes.join(', ')}.` : '';
+    note.textContent =
+      `${t.number} ${t.name}: ${t.stations.length} stops, ${t.stations[0].code} to ${t.stations[t.stations.length - 1].code}.${classes} ` +
+      'Pick From and Up to; every stop in between costs about one request per class.';
+  } catch {
+    note.textContent = 'Could not load the stops. Please try again.';
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ---- search -------------------------------------------------------------

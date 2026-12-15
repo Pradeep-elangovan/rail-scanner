@@ -133,3 +133,50 @@ test('HTTP: /api/search streams meta, results and done; static files are served'
     await new Promise((r) => server.close(r));
   }
 });
+
+test('"up to" limits the destinations to a stretch of the route', async () => {
+  let meta;
+  await runSearch({ ...baseOpts(), from: 'DHN', upto: 'DDU' }, { onMeta: (m) => (meta = m) });
+  assert.deepEqual(meta.trains[0].destinations.map((d) => d.code), ['GAYA', 'DDU']);
+  assert.equal(meta.totalJobs, 2 * 2 * 2); // 2 stops x 2 classes x 2 dates
+  assert.equal(meta.estimatedRequests, 2 * 2 * 2); // mock is not date-batched: one request per stop x class x date
+});
+
+test('"up to" before the origin, or off the route, gives a clear message', async () => {
+  const before = await runSearch({ ...baseOpts(), from: 'GAYA', upto: 'DHN' });
+  assert.match(before.error, /comes before GAYA/);
+  const off = await runSearch({ ...baseOpts(), upto: 'MMCT' });
+  assert.match(off.error, /does not stop at MMCT/);
+});
+
+test('validation: upto must be a station code, and is ignored in station mode', () => {
+  const base = 'classes=3A&start=2026-12-20&end=2026-12-21';
+  assert.equal(parseSearch(new URLSearchParams(`q=12301&upto=gaya&${base}`)).value.upto, 'GAYA');
+  assert.ok(parseSearch(new URLSearchParams(`q=12301&upto=GA%20YA&${base}`)).error);
+  assert.equal(parseSearch(new URLSearchParams(`mode=station&q=GAYA&upto=NDLS&${base}`)).value.upto, '');
+});
+
+test('HTTP: /api/route lists a train\'s stops and rejects bad input', async () => {
+  const server = require('../server');
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const get = (p) =>
+    new Promise((resolve, reject) => {
+      http.get({ port, path: p, agent: false }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      }).on('error', reject);
+    });
+  try {
+    const ok = await get('/api/route?q=12301');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.train.stations.length, 7);
+    assert.equal(ok.body.train.stations[0].code, 'HWH');
+    assert.equal((await get('/api/route?q=99999')).status, 404);
+    assert.equal((await get('/api/route?q=%3Cscript%3E')).status, 400);
+    assert.equal((await get('/api/route')).status, 400);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
