@@ -1,0 +1,266 @@
+'use strict';
+
+const $ = (sel) => document.querySelector(sel);
+const IRCTC_URL = 'https://www.irctc.co.in/nget/train-search';
+
+const form = $('#form');
+const statusEl = $('#status');
+const resultsEl = $('#results');
+const goBtn = $('#go');
+const dialog = $('#detail');
+
+let controller = null;
+let meta = null;
+let results = new Map(); // "train|cls|to|date" -> result
+let selected = {}; // train number -> selected class
+let onlyAvailable = {}; // train number -> boolean
+let doneCount = 0;
+let renderQueued = false;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtDate(iso) {
+  return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', {
+    weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
+  });
+}
+
+function localISO(offsetDays) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toLocaleDateString('en-CA'); // YYYY-MM-DD in the user's own timezone
+}
+
+const rupees = (n) => (n ? '₹' + Number(n).toLocaleString('en-IN') : '');
+
+// ---- form ---------------------------------------------------------------
+
+$('#start').value = localISO(1);
+$('#end').value = localISO(7);
+
+function syncMode() {
+  const station = form.mode.value === 'station';
+  $('#q-label').textContent = station ? 'Station code' : 'Train number or name';
+  $('#q').placeholder = station ? 'e.g. GAYA' : '12301 or Rajdhani';
+  $('#from-field').hidden = station;
+}
+form.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', syncMode));
+syncMode();
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const classes = [...form.querySelectorAll('input[name="cls"]:checked')].map((c) => c.value);
+  if (!classes.length) return showStatus('Pick at least one class.', true);
+  const params = new URLSearchParams({
+    mode: form.mode.value,
+    q: $('#q').value.trim(),
+    from: $('#from').value.trim(),
+    classes: classes.join(','),
+    quota: $('#quota').value,
+    start: $('#start').value,
+    end: $('#end').value,
+  });
+  search(params);
+});
+
+// ---- search -------------------------------------------------------------
+
+function showStatus(text, isError = false, progress) {
+  statusEl.hidden = false;
+  statusEl.className = 'status' + (isError ? ' error' : '');
+  statusEl.innerHTML =
+    esc(text) + (progress == null ? '' : `<div class="bar"><i style="width:${progress}%"></i></div>`);
+}
+
+async function search(params) {
+  if (controller) controller.abort();
+  controller = new AbortController();
+  const mine = controller;
+
+  meta = null;
+  results = new Map();
+  selected = {};
+  onlyAvailable = {};
+  doneCount = 0;
+  resultsEl.innerHTML = '';
+  goBtn.disabled = true;
+  showStatus('Looking up the route…');
+
+  try {
+    const res = await fetch('/api/search?' + params, { signal: mine.signal });
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) handle(JSON.parse(line));
+      }
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') showStatus('Something went wrong. Please try again.', true);
+  } finally {
+    if (controller === mine) goBtn.disabled = false;
+  }
+}
+
+function handle(msg) {
+  if (msg.type === 'meta') {
+    meta = msg;
+    for (const t of meta.trains) selected[t.number] = t.classes[0];
+    showStatus(`Checking ${meta.totalJobs} options…`, false, 0);
+    queueRender();
+  } else if (msg.type === 'result') {
+    results.set([msg.train, msg.cls, msg.to, msg.date].join('|'), msg);
+    doneCount++;
+    if (meta) showStatus(`Checked ${doneCount} of ${meta.totalJobs}…`, false, (doneCount / meta.totalJobs) * 100);
+    queueRender();
+  } else if (msg.type === 'done') {
+    const notes = meta && meta.notes && meta.notes.length ? ' ' + meta.notes.join(' ') : '';
+    showStatus(`Done: ${msg.done} options checked.${notes}`);
+  } else if (msg.type === 'error') {
+    showStatus(msg.message, true);
+  }
+}
+
+// ---- rendering ----------------------------------------------------------
+
+function queueRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
+function cellHTML(t, dest, date) {
+  const cls = selected[t.number];
+  const r = results.get([t.number, cls, dest.code, date].join('|'));
+  const base = `data-train="${esc(t.number)}" data-to="${esc(dest.code)}" data-date="${esc(date)}"`;
+  if (!r) return `<button class="c pending" disabled aria-label="Checking">·</button>`;
+  let kind = 'off';
+  let label = 'Regret';
+  if (r.status === 'AVL') { kind = 'avl'; label = `AVL ${r.count}`; }
+  else if (r.status === 'RAC') { kind = 'rac'; label = `RAC ${r.count}`; }
+  else if (r.status === 'WL') { kind = 'wl'; label = `WL ${r.count}`; }
+  else if (r.status === 'ERROR') { kind = 'err'; label = 'Error'; }
+  const fare = r.status === 'ERROR' ? '' : `<small>${rupees(r.fare)}</small>`;
+  return `<button class="c ${kind}" ${base}>${esc(label)}${fare}</button>`;
+}
+
+function render() {
+  if (!meta) return;
+  // Keep horizontal scroll positions across re-renders while results stream in.
+  const scrolls = {};
+  resultsEl.querySelectorAll('.scroll').forEach((el) => (scrolls[el.dataset.train] = el.scrollLeft));
+
+  resultsEl.innerHTML = meta.trains.map((t) => {
+    const cls = selected[t.number];
+    const only = !!onlyAvailable[t.number];
+    const rows = t.destinations.filter((d) => {
+      if (!only) return true;
+      return meta.dates.some((date) => {
+        const r = results.get([t.number, cls, d.code, date].join('|'));
+        return r && r.status === 'AVL';
+      });
+    });
+
+    const tabs = t.classes.map((c) =>
+      `<button type="button" class="tab" role="tab" data-train="${esc(t.number)}" data-class="${esc(c)}" aria-selected="${c === cls}">${esc(c)}</button>`
+    ).join('');
+
+    const head = meta.dates.map((d) => `<th scope="col">${esc(fmtDate(d))}</th>`).join('');
+    const body = rows.map((d) => `
+      <tr>
+        <td class="stn"><strong>${esc(d.code)}</strong><small>${esc(d.name)} · ${d.km} km</small></td>
+        ${meta.dates.map((date) => `<td class="cell">${cellHTML(t, d, date)}</td>`).join('')}
+      </tr>`).join('');
+
+    return `
+      <article class="train">
+        <h2>${esc(t.number)} ${esc(t.name)}</h2>
+        <p class="sub">From ${esc(t.origin.code)} (${esc(t.origin.name)}) · quota ${esc(meta.quota)}</p>
+        <div class="tools">
+          <div class="tabs" role="tablist" aria-label="Class">${tabs}</div>
+          <label class="only"><input type="checkbox" data-only="${esc(t.number)}" ${only ? 'checked' : ''}> Only stations with a confirmed seat</label>
+        </div>
+        ${rows.length ? `
+        <div class="scroll" data-train="${esc(t.number)}">
+          <table>
+            <thead><tr><th class="stn" scope="col">To</th>${head}</tr></thead>
+            <tbody>${body}</tbody>
+          </table>
+        </div>` : '<p class="empty">No station has a confirmed seat in this class yet.</p>'}
+      </article>`;
+  }).join('');
+
+  resultsEl.querySelectorAll('.scroll').forEach((el) => {
+    if (scrolls[el.dataset.train]) el.scrollLeft = scrolls[el.dataset.train];
+  });
+}
+
+resultsEl.addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab');
+  if (tab) {
+    selected[tab.dataset.train] = tab.dataset.class;
+    return render();
+  }
+  const cell = e.target.closest('.c[data-train]');
+  if (cell) openDetail(cell.dataset.train, cell.dataset.to, cell.dataset.date);
+});
+
+resultsEl.addEventListener('change', (e) => {
+  const box = e.target.closest('input[data-only]');
+  if (box) {
+    onlyAvailable[box.dataset.only] = box.checked;
+    render();
+  }
+});
+
+// ---- detail sheet -------------------------------------------------------
+
+let copyText = '';
+
+function openDetail(trainNo, to, date) {
+  const t = meta.trains.find((x) => x.number === trainNo);
+  const cls = selected[trainNo];
+  const r = results.get([trainNo, cls, to, date].join('|'));
+  const dest = t.destinations.find((d) => d.code === to);
+  if (!r) return;
+
+  const statusText = r.status === 'ERROR' ? 'Could not check this one'
+    : r.status === 'REGRET' ? 'Regret (no booking possible)'
+    : `${r.status} ${r.count}`;
+  $('#d-title').textContent = `${t.number} ${t.name}`;
+  $('#d-status').textContent = statusText + (r.fare ? ` · about ${rupees(r.fare)}` : '');
+
+  const lines = [
+    `Train: ${t.number} ${t.name}`,
+    `From: ${t.origin.code} (${t.origin.name})`,
+    `To: ${dest.code} (${dest.name})`,
+    `Date: ${fmtDate(date)} (${date})`,
+    `Class: ${cls}`,
+    `Quota: ${meta.quota}`,
+  ];
+  $('#d-list').innerHTML = lines.map((l) => `<li>${esc(l)}</li>`).join('');
+  copyText = lines.join('\n');
+  $('#d-copy').textContent = 'Copy details';
+  dialog.showModal();
+}
+
+$('#d-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(copyText);
+    $('#d-copy').textContent = 'Copied';
+  } catch {
+    $('#d-copy').textContent = 'Copy failed';
+  }
+});

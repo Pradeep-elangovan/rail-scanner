@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RailScanner</title>
+  <meta name="description" content="Find where you can get a train seat: one train or station, every destination, a flexible date range.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b5cad'/%3E%3Cpath d='M8 21h16M11 21l-2 4M21 21l2 4M10 8h12v9H10z' stroke='white' stroke-width='2' fill='none' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>RailScanner</h1>
+    <p class="tag">One train or station, every destination, flexible dates.</p>
+  </header>
+
+  <main>
+    <form id="form" class="panel" autocomplete="off">
+      <div class="seg" role="radiogroup" aria-label="Search by">
+        <label><input type="radio" name="mode" value="train" checked><span>Train</span></label>
+        <label><input type="radio" name="mode" value="station"><span>Station</span></label>
+      </div>
+
+      <label class="field">
+        <span id="q-label">Train number or name</span>
+        <input id="q" name="q" required maxlength="40" placeholder="12301 or Rajdhani" inputmode="text">
+      </label>
+
+      <label class="field" id="from-field">
+        <span>From station <small>(optional, defaults to the first stop)</small></span>
+        <input id="from" name="from" maxlength="5" placeholder="e.g. DHN" style="text-transform:uppercase">
+      </label>
+
+      <label class="field">
+        <span>Destination</span>
+        <input value="Everywhere" disabled>
+      </label>
+
+      <div class="row">
+        <label class="field">
+          <span>From date</span>
+          <input type="date" id="start" name="start" required>
+        </label>
+        <label class="field">
+          <span>To date</span>
+          <input type="date" id="end" name="end" required>
+        </label>
+      </div>
+
+      <fieldset class="classes">
+        <legend>Classes</legend>
+        <label><input type="checkbox" name="cls" value="1A" checked><span>1A</span></label>
+        <label><input type="checkbox" name="cls" value="2A" checked><span>2A</span></label>
+        <label><input type="checkbox" name="cls" value="3A" checked><span>3A</span></label>
+        <label><input type="checkbox" name="cls" value="3E"><span>3E</span></label>
+        <label><input type="checkbox" name="cls" value="SL" checked><span>SL</span></label>
+        <label><input type="checkbox" name="cls" value="CC" checked><span>CC</span></label>
+        <label><input type="checkbox" name="cls" value="EC" checked><span>EC</span></label>
+        <label><input type="checkbox" name="cls" value="2S"><span>2S</span></label>
+      </fieldset>
+
+      <label class="field">
+        <span>Quota</span>
+        <select id="quota" name="quota">
+          <option value="GN">General</option>
+          <option value="TQ">Tatkal</option>
+          <option value="LD">Ladies</option>
+          <option value="SS">Senior citizen</option>
+        </select>
+      </label>
+
+      <button type="submit" id="go">Search</button>
+      <p class="hint" id="demo-note">Demo data: results come from a mock provider and are not real availability.</p>
+    </form>
+
+    <section id="status" class="status" role="status" aria-live="polite" hidden></section>
+
+    <section id="results"></section>
+  </main>
+
+  <dialog id="detail">
+    <form method="dialog" class="sheet">
+      <h2 id="d-title"></h2>
+      <p id="d-status" class="d-status"></p>
+      <ul id="d-list"></ul>
+      <p class="hint">IRCTC cannot prefill a search from a link, so enter these details there.</p>
+      <div class="actions">
+        <a id="d-open" class="btn primary" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">Open IRCTC</a>
+        <button type="button" id="d-copy" class="btn">Copy details</button>
+        <button class="btn" value="close">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

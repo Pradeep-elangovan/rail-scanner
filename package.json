@@ -1,0 +1,14 @@
+{
+  "name": "rail-scanner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Skyscanner-style search for Indian Railways seat availability: one train or station, every destination, a flexible date range.",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
