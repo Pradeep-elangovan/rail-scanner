@@ -106,7 +106,7 @@ function applyTrain(t) {
   const last = t.stations[t.stations.length - 1].code;
   trainNote(
     `${t.number} ${t.name} · ${t.stations.length} stops, ${first} to ${last}` +
-      (t.classes ? ` · ${t.classes.join(', ')}` : '') +
+      (t.classes ? ` · ${t.classes.join(', ')}` : ' · classes not known for this train, so tick the ones you want') +
       (t.classes && !known ? ' (none of these classes can be searched yet)' : '')
   );
   updateCost();

@@ -83,6 +83,23 @@ HTTP status and RailKit's own message.
 - Whether results match what the IRCTC site shows. RailKit's own wording is that
   waitlist predictions are estimates.
 
+## Optional: irctc.dev for train lookup
+
+Set `IRCTCDEV_API_KEY` as well as `RAILKIT_API_KEY` and the app switches to the
+`hybrid` provider:
+
+- **irctc.dev** looks up a train's stops (in order, with distances) and searches by
+  train name, so identifying a train no longer spends a RailKit request.
+- **RailKit** still does all seat availability, and the list of trains at a station
+  (station searches).
+
+irctc.dev's documented train response has no list of classes, so with the hybrid
+provider the class chips are not narrowed to the train's own classes; pick the ones
+you want. A class the train does not have will still cost a RailKit request and
+come back as an error or "N/A". Free credits and what one irctc.dev request costs
+are not stated in its docs; check its dashboard. To go back to RailKit alone, remove
+`IRCTCDEV_API_KEY` (or set `PROVIDER=railkit-sdk`) and redeploy.
+
 ## How it works
 
 ```
@@ -93,7 +110,8 @@ api/info.js    tells the frontend which provider is active
 lib/search.js  expands train x stops x classes x dates, runs checks with limited
                concurrency, batches by date when the provider allows, caches
 lib/cache.js   memory cache, or Upstash Redis when configured (10 minute TTL)
-lib/providers/ railkit-sdk (default with a key), railkit (REST), mock (fake data),
+lib/providers/ hybrid (irctc.dev lookup + RailKit availability), railkit-sdk,
+               railkit (REST), irctcdev (lookup only), mock (fake data),
                custom (skeleton for another API)
 ```
 
@@ -105,5 +123,5 @@ A search is capped at 14 days, and station searches look at the first 5 trains.
   and the detail sheet shows what to enter.
 - Do not automate bookings or bypass IRCTC's captchas.
 - Mock routes, distances and fares are illustrative only.
-- The RailKit providers and the Redis cache have been tested against fake responses
-  built from RailKit's documentation, not against the live services.
+- The RailKit and irctc.dev providers and the Redis cache have been tested against
+  fake responses built from their documentation, not against the live services.
